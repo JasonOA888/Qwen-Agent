@@ -166,14 +166,32 @@ class TextChatAtOAI(BaseFnCallModel):
         messages = self.convert_messages_to_dicts(messages)
         try:
             response = self._chat_complete_create(model=self.model, messages=messages, stream=False, **generate_cfg)
+            
+            res = []
+            
+            # Handle reasoning_content (Ollama compatibility)
             if hasattr(response.choices[0].message, 'reasoning_content'):
-                return [
+                res.append(
                     Message(role=ASSISTANT,
                             content=response.choices[0].message.content,
                             reasoning_content=response.choices[0].message.reasoning_content)
-                ]
+                )
             else:
-                return [Message(role=ASSISTANT, content=response.choices[0].message.content)]
+                if response.choices[0].message.content:
+                    res.append(Message(role=ASSISTANT, content=response.choices[0].message.content))
+            
+            # Handle tool_calls (Ollama + OpenAI compatibility)
+            if hasattr(response.choices[0].message, 'tool_calls') and response.choices[0].message.tool_calls:
+                for tc in response.choices[0].message.tool_calls:
+                    res.append(
+                        Message(role=ASSISTANT,
+                                content='',
+                                function_call=FunctionCall(name=tc.function.name,
+                                                           arguments=tc.function.arguments),
+                                extra={'function_id': tc.id})
+                    )
+            
+            return res if res else [Message(role=ASSISTANT, content='')]
         except OpenAIError as ex:
             raise ModelServiceError(exception=ex)
 
